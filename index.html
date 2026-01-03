@@ -206,32 +206,23 @@ function shuffle(array) {
     return array;
 }
 
-// Generate Keno Data (Mix)
-const mixedData = [...hedyDataRaw, ...jasminDataRaw];
-const kenoDataRaw = shuffle([...mixedData]); // Keno gets a shuffled mix
-
 // Global State
-let hedyData = shuffle([...hedyDataRaw]);
-let jasminData = shuffle([...jasminDataRaw]);
-let kenoData = shuffle([...kenoDataRaw]);
-
+let hedyData, jasminData, kenoData;
 let players = ['hedy', 'jasmin', 'keno'];
-let currentPlayerIdx = 0; // 0=Hedy, 1=Jasmin, 2=Keno
+let currentPlayerIdx = 0; 
 let currentMode = 'hedy'; 
-let currentDB = hedyData;
+let currentDB;
 let currentQ = 0;
 
 // Progress State
 let scores = { hedy: 0, jasmin: 0, keno: 0 };
 const WIN_SCORE = 20;
-let winnerDeclared = false;
 
 // Round Logic
 let roundsPlayed = 0; // 0-3 per turn
 let starsInThisRound = 0; 
 let isFirstTry = true; 
 let isTransitioning = false; 
-let totalTurnCount = 0; // Tracks total sets of turns played to ensure fair finish
 
 let earnedStars = [];
 let showFace = true;
@@ -245,6 +236,7 @@ let words = [];
 let grabbedWord = null;
 let handCursor = {x:-100, y:-100, pinch:false};
 let mouthState = {open: false, pos: {x:0, y:0}};
+let globalTime = 0; // For bubble animation
 
 // --- AUDIO ---
 const AudioSys = {
@@ -286,12 +278,11 @@ const AudioSys = {
             gain.gain.linearRampToValueAtTime(0, t+0.6);
             osc.start(t); osc.stop(t+0.6);
         } else if (type === 'win') {
-            // Victory Fanfare
             osc.type = 'square';
-            osc.frequency.setValueAtTime(523.25, t); // C5
-            osc.frequency.setValueAtTime(659.25, t + 0.2); // E5
-            osc.frequency.setValueAtTime(783.99, t + 0.4); // G5
-            osc.frequency.setValueAtTime(1046.50, t + 0.6); // C6
+            osc.frequency.setValueAtTime(523.25, t); 
+            osc.frequency.setValueAtTime(659.25, t + 0.2); 
+            osc.frequency.setValueAtTime(783.99, t + 0.4); 
+            osc.frequency.setValueAtTime(1046.50, t + 0.6); 
             gain.gain.setValueAtTime(0.3, t);
             gain.gain.linearRampToValueAtTime(0, t+2.0);
             osc.start(t); osc.stop(t+2.0);
@@ -316,7 +307,6 @@ function updateProgressUI() {
 
 function updateTurnDisplay() {
     document.getElementById('current-player-display').innerText = `Current: ${currentMode.toUpperCase()}`;
-    // Change color based on player
     const colors = { hedy: '#3498db', jasmin: '#9b59b6', keno: '#e67e22' };
     document.getElementById('current-player-display').style.color = colors[currentMode];
 }
@@ -325,9 +315,6 @@ function switchUser() {
     if (isTransitioning) return;
     isTransitioning = true;
 
-    // Check for game end condition (Fair Finish)
-    // Only check if current player is the LAST in the cycle (Keno)
-    // If Keno just finished, everyone has had equal turns.
     if (currentMode === 'keno') {
         let anyoneWon = false;
         let maxScore = -1;
@@ -339,7 +326,6 @@ function switchUser() {
         }
 
         if (anyoneWon) {
-            // Determine winner(s)
             for (let p of players) {
                 if (scores[p] === maxScore) winners.push(p);
             }
@@ -351,12 +337,10 @@ function switchUser() {
     const overlay = document.getElementById('level-overlay');
     const txt = document.getElementById('overlay-text');
     
-    // UI Feedback
     const starsWon = starsInThisRound; 
     let starHTML = "";
     for(let i=0; i<starsWon; i++) starHTML += "⭐"; 
     
-    // Passive Stars
     for(let i=0; i<starsWon; i++) {
         earnedStars.push({
             x: Math.random() * canvas.width,
@@ -367,7 +351,6 @@ function switchUser() {
         });
     }
 
-    // Determine Next Player
     currentPlayerIdx = (currentPlayerIdx + 1) % 3;
     const nextPlayer = players[currentPlayerIdx];
     
@@ -383,13 +366,11 @@ function switchUser() {
     setTimeout(() => {
         overlay.style.display = 'none';
         
-        // APPLY SWITCH
         currentMode = nextPlayer;
         if (currentMode === 'hedy') currentDB = hedyData;
         else if (currentMode === 'jasmin') currentDB = jasminData;
         else currentDB = kenoData;
 
-        // Reset Round Stats
         roundsPlayed = 0;
         starsInThisRound = 0;
         isFirstTry = true;
@@ -424,11 +405,6 @@ function endGame(winners) {
 function initLevel() {
     isFirstTry = true;
     const qRaw = currentDB[currentQ];
-    // Data structure slightly different now (unified)
-    // Hedy original: {german, correct_english...}
-    // Jasmin original: {question, correct...}
-    // Normalized to: {text, correct, wrong} in raw arrays above for simplicity in this version? 
-    // Wait, previous version had different keys. I normalized them in the RAW arrays above for Keno mixing.
     
     const qText = qRaw.text;
     const correct = qRaw.correct;
@@ -444,12 +420,14 @@ function initLevel() {
         x: i===0?0.2:0.8, y: 0.4,
         origX: i===0?0.2:0.8, origY: 0.4,
         isCorrect: txt === correct,
-        pulse: 0
+        pulse: 0,
+        phase: Math.random() * Math.PI * 2
     }));
 }
 
 function updatePhysics(w, h) {
     if (shockTimer > 0) shockTimer--;
+    globalTime += 0.05;
 
     earnedStars.forEach(s => {
         s.y -= s.speed;
@@ -483,57 +461,67 @@ function updatePhysics(w, h) {
         }
     });
 
-    if (grabbedWord && mouthState.open) {
+    if (mouthState.open) {
         const mx = mouthState.pos.x * w;
         const my = mouthState.pos.y * h;
-        const wx = grabbedWord.x * w;
-        const wy = grabbedWord.y * h;
         
-        if (Math.hypot(mx - wx, my - wy) < 120) { 
-            let roundOver = false;
-
-            if (grabbedWord.isCorrect) {
-                AudioSys.play('eat');
-                
-                // Score Logic +1
-                if (scores[currentMode] < WIN_SCORE) {
-                    scores[currentMode]++;
+        let target = grabbedWord;
+        
+        if (!target) {
+            for (let wd of words) {
+                const wx = wd.x * w;
+                const wy = wd.y * h;
+                if (Math.hypot(mx - wx, my - wy) < 120) {
+                    target = wd;
+                    break;
                 }
-                updateProgressUI();
-
-                if (isFirstTry) starsInThisRound++;
-
-                for(let k=0; k<40; k++) particles.push({
-                    x: wx, y: wy, 
-                    vx: (Math.random()-0.5)*25, vy: (Math.random()-0.5)*25,
-                    life: 1, color: `hsl(${Math.random()*360},100%,50%)`
-                });
-                roundOver = true;
-            } else {
-                AudioSys.play('wrong');
-                shockTimer = 30; 
-                isFirstTry = false; 
-                
-                // Score Logic -1 (Penalty)
-                if (scores[currentMode] > 0) {
-                    scores[currentMode]--;
-                }
-                updateProgressUI();
-
-                grabbedWord.x = grabbedWord.origX;
-                grabbedWord = null;
             }
+        }
+
+        if (target) {
+            const wx = target.x * w;
+            const wy = target.y * h;
             
-            if (roundOver) {
-                roundsPlayed++;
-                document.getElementById('hud').innerText = `Score: ${scores[currentMode]} | Round: ${roundsPlayed}/3`;
-                grabbedWord = null;
-                
-                if (roundsPlayed >= 3) {
-                    switchUser(); 
+            if (Math.hypot(mx - wx, my - wy) < 120) { 
+                let roundOver = false;
+
+                if (target.isCorrect) {
+                    AudioSys.play('eat');
+                    
+                    if (scores[currentMode] < WIN_SCORE) scores[currentMode]++;
+                    updateProgressUI();
+
+                    if (isFirstTry) starsInThisRound++;
+
+                    for(let k=0; k<40; k++) particles.push({
+                        x: wx, y: wy, 
+                        vx: (Math.random()-0.5)*25, vy: (Math.random()-0.5)*25,
+                        life: 1, color: `hsl(${Math.random()*360},100%,50%)`
+                    });
+                    roundOver = true;
                 } else {
-                    currentQ = (currentQ + 1) % currentDB.length;
-                    initLevel();
+                    AudioSys.play('wrong');
+                    shockTimer = 30; 
+                    isFirstTry = false; 
+                    
+                    if (scores[currentMode] > 0) scores[currentMode]--;
+                    updateProgressUI();
+
+                    target.x = target.origX;
+                    grabbedWord = null;
+                }
+                
+                if (roundOver) {
+                    roundsPlayed++;
+                    document.getElementById('hud').innerText = `Score: ${scores[currentMode]} | Round: ${roundsPlayed}/3`;
+                    grabbedWord = null;
+                    
+                    if (roundsPlayed >= 3) {
+                        switchUser(); 
+                    } else {
+                        currentQ = (currentQ + 1) % currentDB.length;
+                        initLevel();
+                    }
                 }
             }
         }
@@ -544,6 +532,55 @@ function updatePhysics(w, h) {
         p.x += p.vx; p.y += p.vy; p.vy += 0.5; p.life -= 0.03;
         if(p.life <= 0) particles.splice(i, 1);
     }
+}
+
+function drawOrganicBubble(ctx, x, y, w, h, color, pulse, phase) {
+    ctx.save();
+    ctx.translate(x, y);
+    
+    let scale = 1.0;
+    if (pulse > 0) {
+        const hue = (pulse * 20) % 360;
+        color = `hsl(${hue}, 100%, 60%)`;
+        scale = 1.0 + Math.sin(pulse) * 0.1;
+        ctx.scale(scale, scale);
+        ctx.shadowBlur = 20;
+        ctx.shadowColor = color;
+    }
+
+    ctx.fillStyle = color;
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 4;
+
+    ctx.beginPath();
+    const segments = 20; 
+    const radiusX = w / 2;
+    const radiusY = h / 2;
+    
+    for (let i = 0; i <= segments; i++) {
+        const angle = (i / segments) * Math.PI * 2;
+        const offset = Math.sin(angle * 3 + globalTime + phase) * 5 + 
+                       Math.cos(angle * 5 - globalTime * 1.5) * 5;
+
+        const rX = radiusX + offset;
+        const rY = radiusY + offset;
+
+        const px = Math.cos(angle) * rX;
+        const py = Math.sin(angle) * rY;
+
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.ellipse(-radiusX * 0.3, -radiusY * 0.3, radiusX * 0.15, radiusY * 0.08, -Math.PI / 4, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
+    ctx.fill();
+
+    ctx.restore();
 }
 
 function onResults(results) {
@@ -558,7 +595,6 @@ function onResults(results) {
     ctx.clearRect(0,0,w,h);
     ctx.drawImage(results.image, 0, 0, w, h);
 
-    // Passive Stars
     earnedStars.forEach(s => {
         ctx.beginPath();
         const spikes = 5;
@@ -594,7 +630,16 @@ function onResults(results) {
         const dist = Math.hypot(idx.x - thm.x, idx.y - thm.y);
         
         handCursor.x = hx; handCursor.y = hy;
-        handCursor.pinch = dist < 0.08;
+        
+        if (handCursor.pinch) {
+            if (dist > 0.3) { 
+                handCursor.pinch = false;
+            }
+        } else {
+            if (dist < 0.08) {
+                handCursor.pinch = true;
+            }
+        }
 
         ctx.beginPath();
         ctx.arc(hx, hy, 25, 0, Math.PI*2); 
@@ -674,27 +719,14 @@ function onResults(results) {
         
         words.forEach(wd => {
             const wx = wd.x * w; const wy = wd.y * h;
+            
             ctx.save();
-            ctx.translate(wx, wy);
+            ctx.translate(wx, wy); 
             ctx.scale(-1, 1); 
-
-            let scale = 1.0;
+            
             let color = wd.color || (currentMode === 'hedy' ? "#3498db" : (currentMode === 'jasmin' ? "#9b59b6" : "#e67e22")); 
             
-            if (wd.pulse > 0) {
-                const hue = (wd.pulse * 20) % 360;
-                color = `hsl(${hue}, 100%, 60%)`;
-                scale = 1.0 + Math.sin(wd.pulse)*0.1;
-                ctx.scale(scale, scale);
-                ctx.shadowBlur = 20;
-                ctx.shadowColor = color;
-            }
-
-            ctx.fillStyle = color;
-            ctx.beginPath();
-            ctx.ellipse(0, 0, 110, 60, 0, 0, Math.PI*2); 
-            ctx.fill();
-            ctx.lineWidth = 4; ctx.strokeStyle = "white"; ctx.stroke();
+            drawOrganicBubble(ctx, 0, 0, 220, 120, color, wd.pulse, wd.phase);
 
             ctx.fillStyle = "white";
             ctx.font = "bold 35px Arial"; 
@@ -747,6 +779,19 @@ cam.start().then(() => {
 
 window.startGame = function() {
     document.getElementById('start-btn').style.display = 'none';
+    
+    // --- SHUFFLE LOGIC MOVED HERE ---
+    hedyData = shuffle([...hedyDataRaw]);
+    jasminData = shuffle([...jasminDataRaw]);
+    const mixedData = [...hedyDataRaw, ...jasminDataRaw];
+    kenoData = shuffle([...mixedData]);
+    
+    currentDB = hedyData; // Reset to Hedy's new shuffled data
+    currentPlayerIdx = 0;
+    currentMode = 'hedy';
+    currentQ = 0;
+    // --------------------------------
+
     isRunning = true;
     updateTurnDisplay();
     initLevel();
